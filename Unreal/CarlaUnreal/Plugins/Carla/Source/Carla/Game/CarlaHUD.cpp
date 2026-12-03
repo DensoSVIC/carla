@@ -51,7 +51,7 @@ void ACarlaHUD::DrawHUD()
     else
       ++i;
   }
-  
+
   while (i < LineList.Num())
   {
     // project position from camera

@@ -15,7 +15,7 @@ struct CARLA_API FLidarDescription
 
   UPROPERTY(EditAnywhere)
   FString LidarType = TEXT("default"); //lidar type(default,livox,Surround,Solid_state)
- 
+
   UPROPERTY(EditAnywhere)
   FString NAME = TEXT("default"); //lidar name(modify int to string)
 
@@ -86,7 +86,7 @@ struct CARLA_API FLidarDescription
 
   std::vector<std::vector<float>> sub_vfov;
 
-  std::vector<std::vector<float>> sub_hfov;  
+  std::vector<std::vector<float>> sub_hfov;
 
   int pointnums=0;
 
