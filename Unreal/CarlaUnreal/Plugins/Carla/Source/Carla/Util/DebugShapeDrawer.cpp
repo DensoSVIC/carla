@@ -30,7 +30,18 @@ struct FShapeVisitor
       LifeTime(InLifeTime),
       bPersistentLines(bInPersistentLines)
   {
-    World->PersistentLineBatcher->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    World->GetLineBatcher(UWorld::ELineBatcherType::WorldPersistent)->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+  }
+
+  ACarlaHUD * GetHUD() const {
+    auto PlayerController = UGameplayStatics::GetPlayerController(World, 0);
+    if (PlayerController == nullptr)
+    {
+      UE_LOG(LogCarla, Error, TEXT("Can't find player controller!"));
+      return nullptr;
+    }
+    ACarlaHUD *Hud = Cast<ACarlaHUD>(PlayerController->GetHUD());
+    return Hud;
   }
 
   void operator()(const Shape::Point &Point) const
@@ -41,12 +52,26 @@ struct FShapeVisitor
     {
       Location = LargeMap->GlobalToLocalLocation(Location);
     }
-    World->PersistentLineBatcher->DrawPoint(
+    World->GetLineBatcher(UWorld::ELineBatcherType::WorldPersistent)->DrawPoint(
         Location,
         Color,
         1e2f * Point.size,
         DepthPriority,
         LifeTime);
+  }
+
+  void operator()(const Shape::HUDPoint &Point) const
+  {
+    auto Hud = GetHUD();
+    if (!Hud) return; // Don't draw if HUD is not available.
+
+    FVector Location = FVector(Point.location);
+    ALargeMapManager* LargeMap = UCarlaStatics::GetLargeMapManager(World);
+    if (LargeMap)
+    {
+      Location = LargeMap->GlobalToLocalLocation(Location);
+    }
+    Hud->AddHUDLine(Location, Location, Point.size, Color.QuantizeRound(), LifeTime);
   }
 
   void operator()(const Shape::Line &Line) const
@@ -59,13 +84,27 @@ struct FShapeVisitor
       Begin = LargeMap->GlobalToLocalLocation(Begin);
       End = LargeMap->GlobalToLocalLocation(End);
     }
-    World->PersistentLineBatcher->DrawLine(
+    World->GetLineBatcher(UWorld::ELineBatcherType::WorldPersistent)->DrawLine(
         Begin,
         End,
         Color,
         DepthPriority,
         1e2f * Line.thickness,
         LifeTime);
+  }
+
+  void operator()(const Shape::HUDLine &Line) const {
+    auto Hud = GetHUD();
+    if (!Hud) return; // Don't draw if HUD is not available.
+    FVector Begin = FVector(Line.begin);
+    FVector End = FVector(Line.end);
+    ALargeMapManager* LargeMap = UCarlaStatics::GetLargeMapManager(World);
+    if (LargeMap)
+    {
+      Begin = LargeMap->GlobalToLocalLocation(Begin);
+      End = LargeMap->GlobalToLocalLocation(End);
+    }
+    Hud->AddHUDLine(Begin, End, Line.thickness, Color.QuantizeRound(), LifeTime);
   }
 
   void operator()(const Shape::Arrow &Arrow) const
@@ -127,7 +166,43 @@ struct FShapeVisitor
             DepthPriority)
     };
 
-    World->PersistentLineBatcher->DrawLines(TArrayView<FBatchedLine>(BatchedLines, 5));
+    World->GetLineBatcher(UWorld::ELineBatcherType::WorldPersistent)->DrawLines(TArrayView<FBatchedLine>(BatchedLines, 5));
+  }
+
+  void operator()(const Shape::HUDArrow &Arrow) const {
+    auto Hud = GetHUD();
+    if (!Hud) return; // Don't draw if HUD is not available.
+    FVector Begin = FVector(Arrow.line.begin);
+    FVector End = FVector(Arrow.line.end);
+    ALargeMapManager* LargeMap = UCarlaStatics::GetLargeMapManager(World);
+    if (LargeMap)
+    {
+      Begin = LargeMap->GlobalToLocalLocation(Begin);
+      End = LargeMap->GlobalToLocalLocation(End);
+    }
+    const auto Diff = End - Begin;
+    const FRotator LookAt = FRotationMatrix::MakeFromX(Diff).Rotator();
+    const FTransform Transform = {LookAt, Begin};
+
+    // Everything in centimeters
+    const auto Dist = Diff.Size();
+    const auto ArrowSize = Arrow.arrow_size;
+    const auto ArrowTipDist = Dist - ArrowSize;
+    const auto Thickness = Arrow.line.thickness;
+
+    Hud->AddHUDLine(Begin, End, Thickness, Color.QuantizeRound(), LifeTime);
+    Hud->AddHUDLine(
+        Transform.TransformPosition(FVector(ArrowTipDist, +ArrowSize, +ArrowSize)),
+        End, Thickness, Color.QuantizeRound(), LifeTime);
+    Hud->AddHUDLine(
+        Transform.TransformPosition(FVector(ArrowTipDist, +ArrowSize, -ArrowSize)),
+        End, Thickness, Color.QuantizeRound(), LifeTime);
+    Hud->AddHUDLine(
+        Transform.TransformPosition(FVector(ArrowTipDist, -ArrowSize, +ArrowSize)),
+        End, Thickness, Color.QuantizeRound(), LifeTime);
+    Hud->AddHUDLine(
+        Transform.TransformPosition(FVector(ArrowTipDist, -ArrowSize, -ArrowSize)),
+        End, Thickness, Color.QuantizeRound(), LifeTime);
   }
 
   void operator()(const Shape::Box &Box) const
@@ -156,7 +231,7 @@ struct FShapeVisitor
         Q.Y=B[j].Y;
         P.Z=B[0].Z;
         Q.Z=B[1].Z;
-        World->PersistentLineBatcher->DrawLine(
+        World->GetLineBatcher(UWorld::ELineBatcherType::WorldPersistent)->DrawLine(
             Transform.TransformPosition(P),
             Transform.TransformPosition(Q),
             Color,
@@ -170,7 +245,7 @@ struct FShapeVisitor
         Q.Z=B[j].Z;
         P.X=B[0].X;
         Q.X=B[1].X;
-        World->PersistentLineBatcher->DrawLine(
+        World->GetLineBatcher(UWorld::ELineBatcherType::WorldPersistent)->DrawLine(
             Transform.TransformPosition(P),
             Transform.TransformPosition(Q),
             Color,
@@ -184,7 +259,7 @@ struct FShapeVisitor
         Q.X=B[j].X;
         P.Y=B[0].Y;
         Q.Y=B[1].Y;
-        World->PersistentLineBatcher->DrawLine(
+        World->GetLineBatcher(UWorld::ELineBatcherType::WorldPersistent)->DrawLine(
             Transform.TransformPosition(P),
             Transform.TransformPosition(Q),
             Color,
@@ -195,8 +270,52 @@ struct FShapeVisitor
     }
   }
 
+  void operator()(const Shape::HUDBox &Box) const {
+    auto Hud = GetHUD();
+    if (!Hud) return; // Don't draw if HUD is not available.
+    const FVector Extent = 1e2f * FVector{Box.box.extent.x, Box.box.extent.y, Box.box.extent.z};
+    FTransform Transform = {FRotator(Box.rotation), Box.box.location};
+    const auto Thickness = Box.thickness;
+
+    ALargeMapManager* LargeMap = UCarlaStatics::GetLargeMapManager(World);
+    if (LargeMap)
+    {
+      Transform = LargeMap->GlobalToLocalTransform(Transform);
+    }
+
+    FVector B[2], P, Q;
+    B[0] = -Extent;
+    B[1] =  Extent;
+
+    for(int32 i = 0; i < 2; ++i)
+    {
+      for(int32 j = 0; j < 2; ++j)
+      {
+        P.X=B[i].X; Q.X=B[i].X; P.Y=B[j].Y;
+        Q.Y=B[j].Y; P.Z=B[0].Z; Q.Z=B[1].Z;
+        Hud->AddHUDLine(
+            Transform.TransformPosition(P), Transform.TransformPosition(Q),
+            Thickness, Color.QuantizeRound(), LifeTime);
+
+        P.Y=B[i].Y; Q.Y=B[i].Y; P.Z=B[j].Z;
+        Q.Z=B[j].Z; P.X=B[0].X; Q.X=B[1].X;
+        Hud->AddHUDLine(
+            Transform.TransformPosition(P), Transform.TransformPosition(Q),
+            Thickness, Color.QuantizeRound(), LifeTime);
+
+        P.Z=B[i].Z; Q.Z=B[i].Z; P.X=B[j].X;
+        Q.X=B[j].X; P.Y=B[0].Y; Q.Y=B[1].Y;
+        Hud->AddHUDLine(
+            Transform.TransformPosition(P), Transform.TransformPosition(Q),
+            Thickness, Color.QuantizeRound(), LifeTime);
+      }
+    }
+  }
+
   void operator()(const Shape::String &Str) const
   {
+    auto Hud = GetHUD();
+    if (!Hud) return;
     auto PlayerController = UGameplayStatics::GetPlayerController(World, 0);
     if (PlayerController == nullptr)
     {
@@ -209,7 +328,6 @@ struct FShapeVisitor
     {
       Location = LargeMap->GlobalToLocalLocation(Location);
     }
-    ACarlaHUD *Hud = Cast<ACarlaHUD>(PlayerController->GetHUD());
     Hud->AddHUDString(carla::rpc::ToFString(Str.text), Location, Color.QuantizeRound(), LifeTime);
   }
 
@@ -245,8 +363,9 @@ void FDebugShapeDrawer::Draw(const carla::rpc::DebugShape &Shape)
 
 void FDebugShapeDrawer::Clear()
 {
-  if (World.PersistentLineBatcher != nullptr)
+  ULineBatchComponent* LineBatcher = World.GetLineBatcher(UWorld::ELineBatcherType::WorldPersistent);
+  if (LineBatcher != nullptr)
   {
-    World.PersistentLineBatcher->Flush();
+    LineBatcher->Flush();
   }
 }
